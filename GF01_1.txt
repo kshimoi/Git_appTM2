@@ -1,0 +1,521 @@
+// ==================== 【設定項目】 ====================
+// 1.商標願書（標準文字_区分数1）テンプレートドキュメント
+const TempDOC_ID = "1tqYPX-7V_-2i7rWqdjdaSoRagVk0Q5bGt-cRFV78TFU";
+
+// 2.グーグルフォームの回答スプレッドシート
+const Answer_XLS_ID = "1WIFbjAwrFIzf2r5zX-LHXv6uX9ChuiR7UJBUkieyfoM";
+
+// 3.「各類に属する代表的な商品・役務」をまとめたスプレッドシート
+const Syohin_XLS_ID = "1Ifhx_Px7AYC2QdbVtIUU8wA8Q_AdmtVwdbA3Bl4J30E";
+
+// 4.「案件管理簿」スプレッドシート
+const Management_XLS_ID = "1mtjsz6CI9TmDPDF3RbRG9cIgHgLRZbMtiYgbxiUeCmQ";
+
+// 5.コピー元のスプレッドシートIDとシート名
+const SOURCE_SS_ID = Answer_XLS_ID;     // ★修正：変更漏れを防止
+const SOURCE_SHEET_NAME = "フォームの回答 1"; 
+
+// 6.コピー先のスプレッドシートIDとシート名
+const DEST_SS_ID = Management_XLS_ID;   // ★修正：変更漏れを防止
+const DEST_SHEET_NAME = "まとめ";
+
+// 7.データを読み込み・貼り付け開始する行番号（1行目が見出しの場合は 2）
+const START_ROW = 2;
+
+// 8.対象のスプレッドシートIDとシート名
+const TARGET_SS_ID = DEST_SS_ID;        // ★修正：コピー先と同じものを参照
+const TARGET_SHEET_NAME = DEST_SHEET_NAME; // ★修正：変更漏れを防止
+
+// 9.採番のルール設定
+const ID_PREFIX = "KST"; // 先頭につける文字
+const ID_DIGITS = 4;     // 行番号の桁数（4桁なら 0003）
+
+// 10.見積書など、PDF化したい元となる特定のスプレッドシートIDとシート名
+const ESTIMATE_SS_ID = "1J_QbxVf3DZsRT50cX9CEM-1wotVfIVq7rZ0vXjcmLbQ";
+const ESTIMATE_SHEET_NAME = "1区分"; // 転記したいシート名
+
+// 11.案件フォルダを作成する親フォルダ（Googleドライブの特定の場所）のID
+const PARENT_FOLDER_ID = "1VSwsZNRRUn_zjwBIpJL2G3mn797FcdDq";
+// =====================================================
+
+//1.フォーム送信時に自動実行されるメイン関数
+function onFormSubmit(e) {
+  //【勉強用】カッコ内の e はイベントオブジェクトと呼ばれ、Googleフォームが送信された瞬間に、Google側から自動的に渡される「回答内容や送信日時などのデータ一式」が入ります。
+  if (!e || !e.namedValues) {
+    //【勉強用】「もし e が空、または e.namedValues が空だったら、この中を実行する」という条件分岐です。
+    //【勉強用】!（ビックリマーク）：「〜ではない（存在しない / 空である）」という否定の意味です。
+    //【勉強用】||（縦棒2本）：「または（OR）」の意味です。左右どちらかの条件に当てはまれば成立します。
+    //【勉強用】e.namedValues：スプレッドシート側の「フォーム送信時トリガー」で実行されたときに自動生成される、「質問タイトル：回答内容」がペアになったデータです。
+    Logger.log("イベントオブジェクト e が存在しません。手動テストは testOnFormSubmit を実行してください。");
+    //【勉強用】条件に当てはまった場合、GASの「実行ログ」にこのメッセージを表示します。
+    //【勉強用】エラーで強制終了させる代わりに、「なぜ処理が進まなかったのか」「代わりに testOnFormSubmit を実行すべきであること」を自分にわかりやすく知らせる役割があります。
+    return;
+  }
+  
+  // (1)データの受け取り
+  const namedValues = e.namedValues || {};
+  const recipientEmail = namedValues['メールアドレス'] ? namedValues['メールアドレス'][0] : '';
+  const inputRenraku = namedValues['ご連絡先'] ? namedValues['ご連絡先'][0] : '';
+  const inputTell = namedValues['電話番号'] ? namedValues['電話番号'][0] : '';
+  const inputTm = namedValues['商標登録を受けようとする商標'] ? namedValues['商標登録を受けようとする商標'][0] : '';
+  const inputJyusyo = namedValues['住所又は居所'] ? namedValues['住所又は居所'][0] : '';
+  const inputShimei = namedValues['氏名又は名称'] ? namedValues['氏名又は名称'][0] : '';
+  
+  //ア　区分数1の場合
+  const inputKubun1_1 = namedValues['1/1区分目'] ? namedValues['1/1区分目'][0] : '';
+  
+  //イ　区分数2の場合
+  const inputKubun1_2 = namedValues['1/2区分目'] ? namedValues['1/2区分目'][0] : '';
+  const inputKubun2_2 = namedValues['2/2区分目'] ? namedValues['2/2区分目'][0] : '';
+  
+  //ウ　区分数3の場合
+  const inputKubun1_3 = namedValues['1/3区分目'] ? namedValues['1/3区分目'][0] : '';
+  const inputKubun2_3 = namedValues['2/3区分目'] ? namedValues['2/3区分目'][0] : '';
+  const inputKubun3_3 = namedValues['3/3区分目'] ? namedValues['3/3区分目'][0] : '';
+
+  //(2)スプレッドシートから区分に一致するデータを取得する
+  let foundSyohin1_1 = "";
+  try {
+      //ア　「Syohin_XLS_ID」のスプレッドシートを開き、1番左のシートを取得する
+      const spreadsheet = SpreadsheetApp.openById(Syohin_XLS_ID);
+      const sheet = spreadsheet.getSheets()[0]; 
+      
+      //イ　シートに書かれているすべてのデータを一気に読み込む（表のデータ）
+      const data = sheet.getDataRange().getValues();
+      
+      //ウ　表のデータを上から順番に1行ずつチェックしていく
+      for (let i = 0; i < data.length; i++) {
+        // 【勉強用】data[i][0] が A列、data[i][1] が B列 を表します
+        // 【勉強用】文字の見た目が完全に一致するか確かめるため、両方とも String() でただの文字に揃えて比較します
+        if (String(data[i][0]) === String(inputKubun1_1)) {
+          // 【勉強用】A列がinputKubun1_1と一致した場合、B列の値をfoundSyohin1_1に入れる
+          foundSyohin1_1 = data[i][1];
+          break; 
+          // 【勉強用】見つかったら、これ以上下をチェックする必要はないのでストップする
+        }
+      }
+    } catch (error) {
+    Logger.log("スプレッドシートの読み込みエラー: " + error.toString());
+  }
+  
+  //(3)取得した値を、「InputSyohin(「〇5〇」に代入するもの)」という定数（変更できないハコ）にする
+  const inputSyohin = foundSyohin1_1;
+  
+  //(4)日付の取得
+  const now = new Date(); // ★修正：現在日時を1度だけ取得して使い回す
+  const todayStr = getJapaneseEraDate(new Date());
+  const todayYmd = Utilities.formatDate(now, "Asia/Tokyo", "yyyyMMdd"); // ★修正：西暦8桁（例：20261228）
+  //【勉強用】 まず内側の new Date() が実行され、今日の日付データが作られる。
+  //【勉強用】 その日付データが、getJapaneseEraDate 関数に材料として渡される。
+  //【勉強用】 関数の中で和暦に変換され、"令和8年12月27日" のような文字列が結果（戻り値）として返ってくる。
+  
+  // (5)新規に追記された1行分（A〜I列）を「まとめ」シートの「最後の行+1」のB〜J列へ追記する ★修正①
+  // 【勉強用】新規回答の1行だけを「最終行+1」に追記する仕組み
+  // ・(e && e.range) ? e.range.getRow() : sourceSheet.getLastRow()
+  //   → 本番は今送信された行番号（e.range.getRow()）を、手動テスト時は最終行を取得する。
+  // ・clearContent() をなくし、Math.max(destSheet.getLastRow() + 1, START_ROW) で次の空き行を求める。
+  // ・過去データを消さずに、B列〜J列（9列分）へ1行だけ setValues() で追記する。
+  try {
+    // ア　新規に送信された1行分のデータ（A列〜I列）を取得する ★修正①
+    const newRowValues = getLatestSubmittedRow(e);
+
+    //（ア） データが取得できなければ処理を終了する
+    if (newRowValues.length === 0) {
+      Logger.log("転記対象の新規データがありませんでした。処理を終了します。");
+      return;
+    }
+
+    // イ　コピー先シートの「最終行+1」のB列〜J列へ追記する（過去データは削除しない） ★修正①
+    appendToDestSheet(newRowValues);
+    SpreadsheetApp.flush(); // 書き込みを確実に反映させてから(8)の採番へ進む
+
+    Logger.log("新規回答1件の追記が完了しました。");
+  } catch (error) {
+    Logger.log("転記エラーが発生しました: " + error.toString());
+  }
+
+  // (6)A列の空欄を採番し、一番下の行のID（今回の案件ID）を受け取る
+  let currentCaseId = "KST0000";
+  try {
+    currentCaseId = fillBlankIdsAndGetLatest();
+  } catch (error) {
+    Logger.log("採番エラーが発生しました: " + error.toString());
+  }
+
+  // (7)フォルダ作成・出願書類作成・見積書PDF作成・格納・共有リンク作成・メール送信
+  try {
+    // ア　フォルダの作成 ＆　共有リンクの作成
+    const parentFolder = DriveApp.getFolderById(PARENT_FOLDER_ID);
+
+    //イ　「`${currentCaseId}_${inputShimei}様`」フォルダを作成＋共有リンクを作成（リンクを知っている全員が閲覧可能）
+    const clientFolderName = `${currentCaseId}_${inputShimei}様`;
+    const clientFolder = parentFolder.createFolder(clientFolderName);
+    clientFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    const shareUrl01 = clientFolder.getUrl();
+    Logger.log(`共有フォルダを作成しました: ${shareUrl01}`);
+
+    //ウ　上記イのフォルダ内に「`${todayYmd}_出願書類案+見積書`」フォルダを作成
+    const subFolderName01 = `${todayYmd}_出願書類案+見積書`;
+    const subFolder01 = clientFolder.createFolder(subFolderName01);
+
+    //ウの2　上記イのフォルダ内に「`【空】調査報告書`」フォルダを作成
+    const subFolderName02 = `【空】調査報告書`;
+    const subFolder02 = clientFolder.createFolder(subFolderName02);
+    
+    //エ　上記ウのフォルダの共有リンクを作成（リンクを知っている全員が閲覧可能）
+    subFolder01.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    const shareUrl02 = subFolder01.getUrl();
+    Logger.log(`共有フォルダを作成しました: ${shareUrl02}`);
+    subFolder02.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    const shareUrl03 = subFolder02.getUrl();
+    Logger.log(`共有フォルダを作成しました: ${shareUrl03}`);
+
+    //オ　出願書類（tempDocFile）を複製して差し込み置換
+    const templateFile = DriveApp.getFileById(TempDOC_ID);
+    const fileName = `${todayYmd}_商標出願書類案_${inputRenraku}様`;
+    const tempDocFile = templateFile.makeCopy(fileName, subFolder01);
+    const doc = DocumentApp.openById(tempDocFile.getId());
+    const body = doc.getBody();
+
+    body.replaceText("〇１〇", currentCaseId);
+    body.replaceText("〇２〇", inputTm);
+    //【☆後で修正】body.replaceText("〇３〇", inputKubun);
+    body.replaceText("〇４〇", inputKubun1_1);
+    body.replaceText("〇５〇", inputSyohin);
+    //【☆後で修正】body.replaceText("〇６〇", inputShikibetsu);
+    //【☆後で修正】body.replaceText("〇７〇", inputShimei);
+    body.replaceText("〇１０〇", inputJyusyo);
+    body.replaceText("〇１１〇", inputShimei);
+    
+    //(8)見積書シート内の文字を置換してからPDF出力 ＆ フォルダへ格納
+    const pdfFileName = `${todayYmd}_見積書_${inputRenraku}様.pdf`;
+    // 置換したい「元の文字：置換後の文字」のペアを指定（別の文字に変えたい場合は右側を書き換えてください）
+    const estimateReplaceMap = {
+      "〇１〇": currentCaseId,
+      "〇４〇": inputKubun1_1,
+      "〇１１〇": inputShimei,
+      "〇１２〇": todayStr
+    };
+    const pdfBlob = createPdfFromSpreadsheet(ESTIMATE_SS_ID, ESTIMATE_SHEET_NAME, pdfFileName, estimateReplaceMap);
+    subFolder01.createFile(pdfBlob);
+    Logger.log(`PDFをフォルダに格納しました: ${pdfFileName}`);
+
+    //ア　ドキュメント全体の文字を全角に変換して保存・閉じる
+    convertDocToFullWidth(doc);
+    doc.saveAndClose();
+
+    //イ ドキュメントをWord形式（.docx）としてエクスポート(メール添付用)
+    const exportUrl = `https://docs.google.com/feeds/download/documents/export/Export?id=${tempDocFile.getId()}&exportFormat=docx`;
+    const response = UrlFetchApp.fetch(exportUrl, {
+      //【勉強用】プログラムからWebサイトやURLにアクセスしてデータを取得する関数です。
+      //【勉強用】1行目で作ったダウンロードURLにアクセスし、返ってきたWordファイルのデータ一式を response という箱に入れています。
+      headers: {
+        Authorization: "Bearer " + ScriptApp.getOAuthToken()
+        //【勉強用】「自分はアクセス権限のある本人です」と証明する身分証（認証トークン）を一緒に渡しています。
+        //【勉強用】tempDocFile は自分のGoogleドライブ内の非公開ファイルなので、普通にURLへアクセスしても「権限がありません」と弾かれてしまいます。
+        //【勉強用】ScriptApp.getOAuthToken() で自分の実行権限を一時的な通行証として発行し、Authorization ヘッダーに添えることでダウンロードを許可させています。
+      },
+      muteHttpExceptions: true
+      //【勉強用】もし通信エラー（ファイルが見つからない、権限エラーなど）が起きても、そこでプログラムを強制停止（クラッシュ）させないための設定です。
+      //【勉強用】エラーが起きた場合でも、エラー情報ごと response に受け取って、次の行以降で「成功したか（ステータスコードが200か）」を安全にチェックできるようにしています。
+    });
+    
+    //（ア）通信が成功（200）したかチェック
+    if (response.getResponseCode() !== 200) {
+      throw new Error(`Word変換に失敗しました（ステータスコード: ${response.getResponseCode()}）`);
+    }
+
+    //ウ さきほど取得した通信結果（response）からWordファイルのデータ本体だけを取り出し、.docx のファイル名をつける
+    const wordBlob = response.getBlob();
+    //【勉強用】response の中には、ファイル本体だけでなく「通信が成功したか（ステータスコード）」や「サーバーからの付帯情報（ヘッダー）」なども混ざっています。
+    //【勉強用】.getBlob() を使うと、その中からファイルのデータ本体だけを抜き出すことができます。
+    //【勉強用】Blob（ブロブ）とは、GASで画像・PDF・Wordなどの「ファイルのデータのかたまり」を扱うための専用形式のことです。この形にしておくと、GmailApp や DriveApp にそのまま渡せるようになります。
+    wordBlob.setName(`${fileName}.docx`);
+
+    //エ　ユーザーへWordファイルを添付してメール送信後、『空の箱』を削除
+    const subject = `【送付】商標出願書類案のご確認をお願いします。（下井特許商標事務所）`;
+    const emailBody = `\n`
+      +`${inputRenraku}様\n`
+      +`\n`
+      +`フォームへのご入力ありがとうございます。下井特許商標事務所です。\n`
+      +`ご入力いただいた内容を反映した商標出願書類案を添付いたしましたので、ご確認ください。\n`
+      + `\n`
+      + `また、出願書類案および見積書は以下のフォルダからもご確認いただけます。\n`
+      + `${shareUrl02}\n`
+      + `\n`
+      + `なお、本件に関する共有資料は、以下のフォルダに格納していきます。\n`
+      + `${shareUrl01}\n`
+      + `\n`
+      +`ご不明点がございましたら下井（shimoi-kosuke@shimoi.jp）までご連絡ください。`;
+
+    GmailApp.sendEmail(recipientEmail, subject, emailBody, {
+      attachments: [wordBlob]
+    });
+    Logger.log("メール送信完了: " + recipientEmail);
+  } catch (error) {
+    Logger.log("エラー発生: " + error.toString());
+    if (recipientEmail) { // ★修正：空チェックを追加
+      GmailApp.sendEmail(
+        recipientEmail,
+        `【エラー】自動生成処理に失敗しました（下井特許商標事務所）`,
+        `${inputRenraku}様\n`
+        + `\n`
+        + `フォームへのご入力ありがとうございます。下井特許商標事務所です。\n`
+        + `処理中にエラーが発生しました。\n`
+        + `弊所より別途ご連絡いたします。\n\n`
+        + `エラー内容: ${error.message}`
+      );
+    }
+  }
+}
+
+// 以下、関数の定義
+
+// 空のスプレッドシートを作成→特定シートを転記→PDF化する関数
+　// 空のスプレッドシートを作成し、指定シートを転記してPDF（Blob）を返す関数
+　// ※一時作成したスプレッドシートは処理後に自動でゴミ箱へ移動します
+function createPdfFromSpreadsheet(sourceSsId, sourceSheetName, pdfFileName, replaceMap) { // ★修正：replaceMapを追加
+  let tempSsFile = null;
+  try {
+    // （１）空のスプレッドシートを新規作成
+    const tempSs = SpreadsheetApp.create("一時作成_PDF出力用");
+    tempSsFile = DriveApp.getFileById(tempSs.getId());
+
+    // （２）特定のスプレッドシートから対象シートを開き、空のスプレッドシートへ転記（コピー）
+    const sourceSs = SpreadsheetApp.openById(sourceSsId);
+    const sourceSheet = sourceSs.getSheetByName(sourceSheetName);
+    if (!sourceSheet) {
+      throw new Error(`PDF化元のシート「${sourceSheetName}」が見つかりません。`);
+    }
+
+    const copiedSheet = sourceSheet.copyTo(tempSs);
+    copiedSheet.setName(sourceSheetName);
+
+    //（３）最初から入っている空のデフォルトシート（「シート1」など）を削除
+    const defaultSheet = tempSs.getSheets()[0];
+    if (defaultSheet.getSheetId() !== copiedSheet.getSheetId()) {
+      tempSs.deleteSheet(defaultSheet);
+    }
+    
+    // （４）コピーした見積書シート内の特定文字を一括置換する
+    if (replaceMap) {
+      for (const [targetText, newText] of Object.entries(replaceMap)) {
+        // createTextFinder() でシート全体から文字を探し、replaceAllWith() で一括置換する
+        copiedSheet.createTextFinder(targetText).replaceAllWith(String(newText || ""));
+      }
+    }
+
+    // 変更（シート削除・文字置換）を確定させてからPDF化する
+    SpreadsheetApp.flush();
+
+    // （５）PDFとしてエクスポート（A4縦・幅1ページに収める・グリッド線なし）
+    const exportUrl = `https://docs.google.com/spreadsheets/d/${tempSs.getId()}/export`
+      + `?exportFormat=pdf&format=pdf`
+      + `&size=A4&portrait=true&fitw=true&gridlines=false`;
+
+    const response = UrlFetchApp.fetch(exportUrl, {
+      headers: { Authorization: "Bearer " + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+
+    if (response.getResponseCode() !== 200) {
+      throw new Error(`PDF変換に失敗しました（ステータスコード: ${response.getResponseCode()}）`);
+    }
+
+    const pdfBlob = response.getBlob().setName(pdfFileName);
+    return pdfBlob;
+  } finally {
+    // 一時作成したスプレッドシートを確実にゴミ箱へ捨てる（ゴミ残し防止）
+    if (tempSsFile) {
+      tempSsFile.setTrashed(true);
+    }
+  }
+}
+
+// A列の空欄を採番し、一番下の行のID（今回の案件ID）を返す関数
+function fillBlankIdsAndGetLatest() {
+  const ss = SpreadsheetApp.openById(TARGET_SS_ID);
+  const sheet = ss.getSheetByName(TARGET_SHEET_NAME);
+  if (!sheet) {
+    throw new Error(`シート「${TARGET_SHEET_NAME}」が見つかりません。`);
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < START_ROW) {
+    return "KST0000";
+  }
+
+  const numRows = lastRow - START_ROW + 1;
+  const rangeA = sheet.getRange(START_ROW, 1, numRows, 1);
+  const valuesA = rangeA.getValues();
+
+  let updatedCount = 0;
+  for (let i = 0; i < valuesA.length; i++) {
+    const currentValue = String(valuesA[i][0]).trim();
+    if (currentValue === "") {
+      const actualRowNumber = START_ROW + i;
+      const serialNumber = actualRowNumber - 1;
+      valuesA[i][0] = createRowId(serialNumber);
+      updatedCount++;
+    }
+  }
+
+  if (updatedCount > 0) {
+    rangeA.setValues(valuesA);
+    Logger.log(`A列の空欄にIDを入力しました。（更新件数: ${updatedCount}件）`);
+  }
+
+  // 一番下の行（今回追記された行）のIDを返す
+  return String(valuesA[valuesA.length - 1][0]);
+}
+
+// 連番から「KST0001」のようなID文字列を作る関数
+function createRowId(number) {
+  const paddedNum = String(number).padStart(ID_DIGITS, "0");
+  return `${ID_PREFIX}${paddedNum}`;
+}
+
+// ★修正①：フォームで新規に追記された1行分（A列〜I列の9列分）を取得する関数
+function getLatestSubmittedRow(e) {
+  const sourceSS = SpreadsheetApp.openById(SOURCE_SS_ID);
+  const sourceSheet = sourceSS.getSheetByName(SOURCE_SHEET_NAME);
+
+  if (!sourceSheet) {
+    throw new Error(`コピー元シート「${SOURCE_SHEET_NAME}」が見つかりません。`);
+  }
+
+  // 本番（フォーム送信時）は e.range.getRow() で「今まさに追記された行番号」を特定する
+  // 手動テスト時（e.range がない場合）は、シートの最終行を取得する
+  const targetRow = (e && e.range) ? e.range.getRow() : sourceSheet.getLastRow();
+
+  if (targetRow < START_ROW) {
+    return [];
+  }
+
+  const numCols = 9; // A列(1列目)〜I列(9列目)の9列分
+  // 1行分だけを二次元配列 [[A, B, ..., I]] として取得
+  return sourceSheet.getRange(targetRow, 1, 1, numCols).getValues();
+}
+
+// ★修正①：コピー先シートの「最終行+1」のB列〜J列（9列分）へ追記する関数（過去データは消さない）
+function appendToDestSheet(rowValues) {
+  const destSS = SpreadsheetApp.openById(DEST_SS_ID);
+  const destSheet = destSS.getSheetByName(DEST_SHEET_NAME);
+
+  if (!destSheet) {
+    throw new Error(`コピー先シート「${DEST_SHEET_NAME}」が見つかりません。`);
+  }
+
+  const numCols = 9; // B列(2列目)〜J列(10列目)の9列分
+
+  // 現在の最終行を取得し、その次の行（最終行 + 1）を貼り付け先にする
+  // ※見出ししかない場合（lastRowが1）でも START_ROW(2) になるよう安全に計算
+  const nextRow = Math.max(destSheet.getLastRow() + 1, START_ROW);
+
+  // 過去データは削除せず、nextRow の B列(2列目)〜J列(10列目) に1行だけ書き込む
+  destSheet.getRange(nextRow, 2, 1, numCols).setValues(rowValues);
+}
+
+//半角文字を全角文字に変換する関数
+function toFullWidth(str) {
+  if (!str) return '';
+
+  const kanaMap = {
+    'ｶﾞ': 'ガ', 'ｷﾞ': 'ギ', 'ｸﾞ': 'グ', 'ｹﾞ': 'ゲ', 'ｺﾞ': 'ゴ',
+    'ｻﾞ': 'ザ', 'ｼﾞ': 'ジ', 'ｽﾞ': 'ズ', 'ｾﾞ': 'ゼ', 'ｿﾞ': 'ゾ',
+    'ﾀﾞ': 'ダ', 'ﾁﾞ': 'ヂ', 'ﾂﾞ': 'ヅ', 'ﾃﾞ': 'デ', 'ﾄﾞ': 'ド',
+    'ﾊﾞ': 'バ', 'ﾋﾞ': 'ビ', 'ﾌﾞ': 'ブ', 'ﾍﾞ': 'ベ', 'ﾎﾞ': 'ボ',
+    'ﾊﾟ': 'パ', 'ﾋﾟ': 'ピ', 'ﾌﾟ': 'プ', 'ﾍﾟ': 'ペ', 'ﾎﾟ': 'ポ',
+    'ｳﾞ': 'ヴ', 'ﾜﾞ': 'ヷ', 'ｦﾞ': 'ヺ',
+    'ｱ': 'ア', 'ｲ': 'イ', 'ｳ': 'ウ', 'ｴ': 'エ', 'ｵ': 'オ',
+    'ｶ': 'カ', 'ｷ': 'キ', 'ｸ': 'ク', 'ｹ': 'ケ', 'ｺ': 'コ',
+    'ｻ': 'サ', 'ｼ': 'シ', 'ｽ': 'ス', 'ｾ': 'セ', 'ｿ': 'ソ',
+    'ﾀ': 'タ', 'ﾁ': 'チ', 'ﾂ': 'ツ', 'ﾃ': 'テ', 'ﾄ': 'ト',
+    'ﾅ': 'ナ', 'ﾆ': 'ニ', 'ﾇ': 'ヌ', 'ﾈ': 'ネ', 'ﾉ': 'ノ',
+    'ﾊ': 'ハ', 'ﾋ': 'ヒ', 'ﾌ': 'フ', 'ﾍ': 'ヘ', 'ﾎ': 'ホ',
+    'ﾏ': 'マ', 'ﾐ': 'ミ', 'ﾑ': 'ム', 'ﾒ': 'メ', 'ﾓ': 'モ',
+    'ﾔ': 'ヤ', 'ﾕ': 'ユ', 'ﾖ': 'ヨ',
+    'ﾗ': 'ラ', 'ﾘ': 'リ', 'ﾙ': 'ル', 'ﾚ': 'レ', 'ﾛ': 'ロ',
+    'ﾜ': 'ワ', 'ｦ': 'ヲ', 'ﾝ': 'ン',
+    'ｧ': 'ァ', 'ｨ': 'ィ', 'ｩ': 'ゥ', 'ｪ': 'ェ', 'ｫ': 'ォ',
+    'ｯ': 'ッ', 'ｬ': 'ャ', 'ｭ': 'ュ', 'ｮ': 'ョ',
+    'ｰ': 'ー', '｡': '。', '｢': '「', '｣': '」', '､': '、', '･': '・'
+  };
+
+  const regKana = new RegExp(Object.keys(kanaMap).join('|'), 'g');
+  let result = str.replace(regKana, matched => kanaMap[matched]);
+  result = result.replace(/ /g, '\u3000');
+  result = result.replace(/[!-~]/g, function(char) {
+    return String.fromCharCode(char.charCodeAt(0) + 0xFEE0);
+  });
+
+  return result;
+}
+
+//サポート役：日付を和暦形式（令和〇年〇月〇日）に変換する関数
+function getJapaneseEraDate(date) {
+  const formatter = new Intl.DateTimeFormat('ja-JP-u-ca-japanese', {
+    era: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
+  return formatter.format(date);
+}
+
+//サポート役：ドキュメント全体を探索して全角に変換する関数
+function convertDocToFullWidth(doc) {
+  processContainerToFullWidth(doc.getBody());
+  const header = doc.getHeader();
+  if (header) processContainerToFullWidth(header);
+  const footer = doc.getFooter();
+  if (footer) processContainerToFullWidth(footer);
+}
+
+function processContainerToFullWidth(container) {
+  const numChildren = container.getNumChildren();
+  for (let i = 0; i < numChildren; i++) {
+    const child = container.getChild(i);
+    const type = child.getType();
+
+    if (type === DocumentApp.ElementType.PARAGRAPH) {
+      const textElem = child.asParagraph().editAsText();
+      const currentText = textElem.getText();
+      if (currentText) {
+        textElem.setText(toFullWidth(currentText));
+      }
+    } else if (type === DocumentApp.ElementType.TABLE) {
+      const table = child.asTable();
+      for (let r = 0; r < table.getNumRows(); r++) {
+        const row = table.getRow(r);
+        for (let c = 0; c < row.getNumCells(); c++) {
+          const cell = row.getCell(c);
+          processContainerToFullWidth(cell);
+        }
+      }
+    } else if (type === DocumentApp.ElementType.LIST_ITEM) {
+      const textElem = child.asListItem().editAsText();
+      const currentText = textElem.getText();
+      if (currentText) {
+        textElem.setText(toFullWidth(currentText));
+      }
+    }
+  }
+}
+
+//手動テスト用関数
+function testOnFormSubmit() {
+  const dummyEvent = {
+    namedValues: {
+      'メールアドレス': ['kshimoi2015@gmail.com'],
+      'ご連絡先': ['下井'],
+      '商標登録を受けようとする商標': ['テスト'],
+      '区分数': ['１'],
+      '1/1区分目': ['１'],
+      '住所又は居所': ['福岡県柳川市'],
+      '氏名又は名称': ['株式会社']
+    }
+  };
+
+  onFormSubmit(dummyEvent);
+}
