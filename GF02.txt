@@ -13,10 +13,44 @@ const FORM_KEY_CASE_ID = "整理番号"; // 7桁の整理番号が入力され�
 const TARGET_EMPTY_FOLDER_NAME = "【空】調査報告書";
 
 // 5. 「まとめ」シートの列番号（A=1, B=2, C=3, ..., Q=17, R=18）
-const COL_CASE_ID = 1;  // A列：整理番号
-const COL_EMAIL   = 3;  // C列：メールアドレス
-const COL_MARK    = 17; // Q列：「〇」を記入する列
-const COL_DUE     = 18; // R列：1週間後の日付を記入する列
+const COL_CASE_ID     = 1;  // A列：整理番号
+const COL_EMAIL       = 3;  // C列：メールアドレス
+const COL_inputShimei = 9;  // I列：氏名又は名称
+const COL_MARK        = 17; // Q列：「〇」を記入する列
+const COL_DUE         = 18; // R列：1週間後の日付を記入する列
+
+// 6. 案件フォルダ（親）を指定
+function getClientFolderShareUrl(caseId, inputShimei) {
+  // 1. 必要な値が空でないかチェック（空データ対策）
+  if (!COL_CASE_ID || !inputShimei) {
+    throw new Error(`フォルダ名を作るための情報が不足しています。（整理番号: ${COL_CASE_ID}, 氏名: ${inputShimei}）`);
+  }
+
+  // 2. 探したいフォルダ名を組み立てる
+  const clientFolderName = `${COL_CASE_ID}_${inputShimei}様`;
+
+  // 3. 特定の場所（親フォルダ）を開き、名前が一致するフォルダを検索する
+  const parentFolder = DriveApp.getFolderById(PARENT_FOLDER_ID);
+  const folders = parentFolder.getFoldersByName(clientFolderName);
+
+  // 4. フォルダが見つからなかった場合はエラーを投げる
+  if (!folders.hasNext()) {
+    throw new Error(`フォルダ「${clientFolderName}」が見つかりませんでした。`);
+  }
+
+  // 5. 見つかったフォルダを取り出し、共有設定をしてURLを取得する
+  const clientFolder = folders.next();
+  clientFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const shareUrl03 = clientFolder.getUrl();
+
+  Logger.log(`共有リンクを取得しました（${clientFolderName}）: ${shareUrl03}`);
+  return shareUrl03;
+}
+
+// 7. 確認指示、出願指示のグーグルフォーム
+const confirm = `https://forms.gle/7CpcEaUqsp9osA3v6`;
+const app     = `https://forms.gle/YqJQtFdKBDx4MQV6A`;
+
 // =====================================================
 
 /**
@@ -170,15 +204,23 @@ function sendShareLinkEmail(recipientEmail, caseId, shareUrl, timestampDateStr, 
     throw new Error(`整理番号「${caseId}」のC列にメールアドレスが記載されていません。`);
   }
 
-  const subject = `【ご案内】調査報告書フォルダのご共有（整理番号：${caseId}）`;
-  const body = `お世話になっております。\n\n`
-    + `整理番号「${caseId}」の調査報告書フォルダをご案内いたします。\n`
-    + `以下のリンクよりご確認ください。\n\n`
+  const subject = `【送付】調査報告書のご確認をお願いします。（下井特許商標事務所）フォルダのご共有（整理番号：${caseId}）`;
+  const body = `お世話になっております。\n`
+    + `下井特許商標事務所です。\n`
+    + `お問い合わせいただいた商標出願（整理番号「${caseId}」）に関する調査報告書をお送りいたします。\n`
+    + `以下のリンク先フォルダよりご確認ください。\n`
     + `■調査報告書フォルダ\n`
-    + `${shareUrl}\n\n`
+    + `${shareUrl}\n`
     + `（受領日：${timestampDateStr} ／ 確認期限目安：${oneWeekLaterStr}）\n\n`
-    + `ご不明点がございましたら、お気軽にお問い合わせください。`;
-
+    + `お忙しいところ恐縮ですが、内容をご確認いただければ幸いです。\n\n`
+    + `なお、本件に関する共有資料は、以下のフォルダに格納していきます。\n`
+    + `${shareUrl03}\n\n`
+    + `【今後の流れ】\n`
+    + `1.出願のご依頼は以下のフォームからお願いいたします。\n`
+    + `${confirm}\n`
+    + `2.修正後の出願書類案のご確認依頼は以下のフォームからお願いいたします。\n`
+    + `${app}\n\n`
+    + `ご不明点がございましたら下井（shimoi-kosuke@shimoi.jp）までご連絡ください。`;
   GmailApp.sendEmail(recipientEmail, subject, body);
 }
 
