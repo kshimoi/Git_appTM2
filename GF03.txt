@@ -1,0 +1,242 @@
+// ==================== 【設定項目】 ====================
+// 1. 「まとめ」タブがあるスプレッドシートのIDとシート名
+const SUMMARY_SS_ID = "1mtjsz6CI9TmDPDF3RbRG9cIgHgLRZbMtiYgbxiUeCmQ";
+const SUMMARY_SHEET_NAME = "まとめ";
+
+// 2. 案件フォルダが格納されている親フォルダのID
+const PARENT_FOLDER_ID = "1VSwsZNRRUn_zjwBIpJL2G3mn797FcdDq";
+
+// 3. Googleフォームの質問タイトル（実際のフォームに合わせて変更してください）
+const FORM_KEY_CASE_ID = "整理番号"; // 7桁の整理番号が入力される質問名
+
+// 4. 変更対象となる空フォルダの名前
+const TARGET_EMPTY_FOLDER_NAME = "【空】調査報告書";
+
+// 5. 「まとめ」シートの列番号（A=1, B=2, C=3, ..., Q=17, R=18）
+const COL_CASE_ID     = 1;  // A列：整理番号
+const COL_EMAIL       = 3;  // C列：メールアドレス
+const COL_inputShimei = 9;  // I列：氏名又は名称
+const COL_MARK        = 17; // Q列：「〇」を記入する列
+const COL_DUE         = 18; // R列：1週間後の日付を記入する列
+
+// 6. 案件フォルダ（親）を指定
+function getClientFolderShareUrl(caseId, inputShimei) {
+  // 1. 必要な値が空でないかチェック（空データ対策）
+  if (!caseId || !inputShimei) {
+    throw new Error(`フォルダ名を作るための情報が不足しています。（整理番号: ${caseId}, 氏名: ${inputShimei}）`);
+  }
+
+  // 2. 探したいフォルダ名を組み立てる
+  const clientFolderName = `${caseId}_${inputShimei}様`;
+
+  // 3. 特定の場所（親フォルダ）を開き、名前が一致するフォルダを検索する
+  const parentFolder = DriveApp.getFolderById(PARENT_FOLDER_ID);
+  const folders = parentFolder.getFoldersByName(clientFolderName);
+
+  // 4. フォルダが見つからなかった場合はエラーを投げる
+  if (!folders.hasNext()) {
+    throw new Error(`フォルダ「${clientFolderName}」が見つかりませんでした。`);
+  }
+
+  // 5. 見つかったフォルダを取り出し、共有設定をしてURLを取得する
+  const clientFolder = folders.next();
+  clientFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const shareUrl03 = clientFolder.getUrl();
+
+  Logger.log(`共有リンクを取得しました（${clientFolderName}）: ${shareUrl03}`);
+  return shareUrl03;
+}
+
+// 7. 確認指示、出願指示のグーグルフォーム
+const confirm = `https://forms.gle/7CpcEaUqsp9osA3v6`;
+const app     = `https://forms.gle/YqJQtFdKBDx4MQV6A`;
+
+// =====================================================
+
+/**
+ * フォーム送信時に自動実行されるメイン関数
+ * ※トリガー設定：「スプレッドシートから」＞「フォーム送信時」に紐づけます
+ */
+function onFormSubmitReport(e) {
+  if (!e || !e.namedValues) {
+    Logger.log("イベントオブジェクト e が存在しません。手動テストは testOnFormSubmitReport を実行してください。");
+    return;
+  }
+
+  try {
+    // 1. 回答から「7桁の整理番号」と「タイムスタンプ情報」を取得する
+    const namedValues = e.namedValues;
+    const rawCaseId = namedValues[FORM_KEY_CASE_ID] ? namedValues[FORM_KEY_CASE_ID][0] : "";
+    const caseId = extractSevenDigitCaseId(rawCaseId);
+
+    if (!caseId) {
+      throw new Error(`回答から7桁の整理番号を取得できませんでした。（入力値: ${rawCaseId}）`);
+    }
+
+    // タイムスタンプを取得（取得できない場合は現在日時を使用）
+    const rawTimestamp = namedValues['タイムスタンプ'] ? namedValues['タイムスタンプ'][0] : "";
+    const timestampDate = rawTimestamp ? new Date(rawTimestamp) : new Date();
+
+    // タイムスタンプの日付文字列（フォルダ名用：例 "2026年12月28日" または "2026/12/28"）
+    const timestampDateStr = Utilities.formatDate(timestampDate, "Asia/Tokyo", "yyyy/M/d");
+    const folderDatePrefix = Utilities.formatDate(timestampDate, "Asia/Tokyo", "yyyyMMdd");
+
+    // 1週間後の日付を計算（R列記入用）
+    const oneWeekLaterDate = new Date(timestampDate.getTime());
+    oneWeekLaterDate.setDate(oneWeekLaterDate.getDate() + 7);
+    const oneWeekLaterStr = Utilities.formatDate(oneWeekLaterDate, "Asia/Tokyo", "yyyy/M/d");
+
+    // 2. 「まとめ」シートのA列から一致する行を探し、Q列・R列に記入してC列のメールを取得する
+    const targetInfo = updateSummarySheet(caseId, oneWeekLaterStr);
+    if (!targetInfo) {
+      throw new Error(`「${SUMMARY_SHEET_NAME}」シートのA列に整理番号「${caseId}」が見つかりませんでした。`);
+    }
+
+    // 3. 対象フォルダ内の「【空】調査報告書」を探してリネームし、共有リンクを取得する
+    const newFolderName = `${folderDatePrefix}_調査報告書`;
+    const shareUrl = renameReportFolderAndGetUrl(caseId, newFolderName);
+
+    // 3-2. 案件フォルダ（親）の共有リンクを取得する ★修正：追加
+    const shareUrl03 = getClientFolderShareUrl(caseId, targetInfo.shimei);
+
+    // 4. 特定行C列のメールアドレス宛に共有リンクを送信する
+    sendShareLinkEmail(targetInfo.email, caseId, shareUrl, shareUrl03, timestampDateStr, oneWeekLaterStr);
+
+    Logger.log(`処理が正常に完了しました。（整理番号: ${caseId}, 送信先: ${targetInfo.email}）`);
+  } catch (error) {
+    Logger.log("エラーが発生しました: " + error.toString());
+  }
+}
+
+/**
+ * 回答文字列から7桁の整理番号（半角英数字7文字、例：KST0001）を抽出する関数
+ */
+function extractSevenDigitCaseId(text) {
+  if (!text) return "";
+  // 全角英数字を半角に変換して前後の空白を除去
+  const normalized = String(text)
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
+    .trim();
+
+  // 7桁の英数字（例：KST0001）を抽出。そのまま7文字ならそれを返す
+  const match = normalized.match(/[A-Za-z0-9]{7}/);
+  return match ? match[0] : "";
+}
+
+/**
+ * 「まとめ」シートのA列で整理番号を検索し、Q列に「〇」、R列に1週間後の日付を記入する関数
+ * 戻り値：見つかった行の { row: 行番号, email: C列のメールアドレス }（見つからない場合は null）
+ */
+function updateSummarySheet(caseId, oneWeekLaterStr) {
+  const ss = SpreadsheetApp.openById(SUMMARY_SS_ID);
+  const sheet = ss.getSheetByName(SUMMARY_SHEET_NAME);
+  if (!sheet) {
+    throw new Error(`シート「${SUMMARY_SHEET_NAME}」が見つかりません。`);
+  }
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return null;
+
+  // A列〜C列（1〜3列目）を一括取得して検索する
+  const data = sheet.getRange(2, 1, lastRow - 1, COL_inputShimei).getValues(); // ★修正：3 → COL_inputShimei
+
+  for (let i = 0; i < data.length; i++) {
+    const sheetCaseId = String(data[i][COL_CASE_ID - 1]).trim();
+    if (sheetCaseId === caseId) {
+      const targetRow = i + 2; // 2行目開始のため +2
+      const email = String(data[i][COL_EMAIL - 1]).trim();
+      const inputShimei = String(data[i][COL_inputShimei - 1]).trim(); // ★修正：I列の氏名を取得
+
+      // Q列に「〇」、R列に「1週間後の日付」を記入
+      sheet.getRange(targetRow, COL_MARK).setValue("〇");
+      sheet.getRange(targetRow, COL_DUE).setValue(oneWeekLaterStr);
+
+      Logger.log(`「まとめ」シート ${targetRow}行目を更新しました（Q列: 〇, R列: ${oneWeekLaterStr}）`);
+      return { row: targetRow, email: email, shimei: inputShimei }; // ★修正：shimeiを追加
+    }
+  }
+  return null;
+}
+
+/**
+ * 親フォルダ配下から該当案件の「【空】調査報告書」フォルダを探し、名前変更＋共有リンク取得を行う関数
+ */
+function renameReportFolderAndGetUrl(caseId, newFolderName) {
+  const parentFolder = DriveApp.getFolderById(PARENT_FOLDER_ID);
+  let targetFolder = null;
+
+  // 1. 親フォルダ直下から「整理番号」を含む案件フォルダ（例：KST0001_〇〇様）を探す
+  const clientFolders = parentFolder.getFolders();
+  while (clientFolders.hasNext()) {
+    const folder = clientFolders.next();
+    if (folder.getName().includes(caseId)) {
+      // 案件フォルダの中から「【空】調査報告書」を探す
+      const subFolders = folder.getFoldersByName(TARGET_EMPTY_FOLDER_NAME);
+      if (subFolders.hasNext()) {
+        targetFolder = subFolders.next();
+        break;
+      }
+    }
+  }
+
+  // 2. もし親フォルダの直下に「【空】調査報告書」がある場合にも対応（フォールバック）
+  if (!targetFolder) {
+    const directFolders = parentFolder.getFoldersByName(TARGET_EMPTY_FOLDER_NAME);
+    if (directFolders.hasNext()) {
+      targetFolder = directFolders.next();
+    }
+  }
+
+  if (!targetFolder) {
+    throw new Error(`フォルダ「${TARGET_EMPTY_FOLDER_NAME}」が見つかりませんでした。（整理番号: ${caseId}）`);
+  }
+
+  // フォルダ名を変更し、共有設定（リンクを知っている全員が閲覧可）を行ってURLを返す
+  targetFolder.setName(newFolderName);
+  targetFolder.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  const shareUrl = targetFolder.getUrl();
+
+  Logger.log(`フォルダ名を変更しました: ${TARGET_EMPTY_FOLDER_NAME} → ${newFolderName}`);
+  return shareUrl;
+}
+
+/**
+ * 特定行C列のメールアドレス宛に共有リンクを送信する関数
+ */
+function sendShareLinkEmail(recipientEmail, caseId, shareUrl, shareUrl03, timestampDateStr, oneWeekLaterStr) { // ★修正：shareUrl03 を追加
+  if (!recipientEmail) {
+    throw new Error(`整理番号「${caseId}」のC列にメールアドレスが記載されていません。`);
+  }
+
+  const subject = `【送付】調査報告書のご確認をお願いします。（整理番号：${caseId}／下井特許商標事務所）`;
+  const body = `お世話になっております。\n`
+    + `下井特許商標事務所です。\n`
+    + `お問い合わせいただいた商標出願（整理番号「${caseId}」）に関する調査報告書をお送りいたします。\n`
+    + `以下のリンク先フォルダよりご確認ください。\n`
+    + `■調査報告書フォルダ\n`
+    + `${shareUrl}\n`
+    + `（受領日：${timestampDateStr} ／ 確認期限目安：${oneWeekLaterStr}）\n\n`
+    + `お忙しいところ恐縮ですが、内容をご確認いただければ幸いです。\n\n`
+    + `なお、本件に関する共有資料は、以下のフォルダに格納していきます。\n`
+    + `${shareUrl03}\n\n`
+    + `【今後の流れ】\n`
+    + `1.出願のご依頼は以下のフォームからお願いいたします。\n`
+    + `${confirm}\n`
+    + `2.修正後の出願書類案の確認依頼は以下のフォームからお願いいたします。\n`
+    + `${app}\n\n`
+    + `ご不明点がございましたら下井（shimoi-kosuke@shimoi.jp）までご連絡ください。`;
+  GmailApp.sendEmail(recipientEmail, subject, body);
+}
+
+/**
+ * 手動テスト用関数（エディタ上から動作確認するときに実行してください）
+ */
+function testOnFormSubmitReport() {
+  const dummyEvent = {
+    namedValues: {
+      'タイムスタンプ': ['2026/12/28 15:00:00'],
+      '整理番号': ['KST0001']
+    }
+  };
+  onFormSubmitReport(dummyEvent);
+}
