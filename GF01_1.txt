@@ -158,10 +158,18 @@ function onFormSubmit(e) {
     const subFolderName01 = `${todayYmd}_出願書類案+見積書`;
     const subFolder01 = clientFolder.createFolder(subFolderName01);
 
-    //ウの2　上記イのフォルダ内に「`【空】調査報告書`」フォルダを作成
+    //ウの2　上記イのフォルダ内に「`【空】調査報告書`」フォルダ等を作成
     const subFolderName02 = `【空】調査報告書`;
     const subFolder02 = clientFolder.createFolder(subFolderName02);
-    
+    const subFolderName03 = `【空】出願書類`;
+    const subFolder03 = clientFolder.createFolder(subFolderName03);
+    const subFolderName04 = `【空】拒絶理由通知書`;
+    const subFolder04 = clientFolder.createFolder(subFolderName04);
+    const subFolderName05 = `【空】査定`;
+    const subFolder05 = clientFolder.createFolder(subFolderName05);
+    const subFolderName06 = `【空】請求書`;
+    const subFolder06 = clientFolder.createFolder(subFolderName06);
+
     //エ　上記ウのフォルダの共有リンクを作成（リンクを知っている全員が閲覧可能）
     subFolder01.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
     const shareUrl02 = subFolder01.getUrl();
