@@ -1,11 +1,3 @@
-// 【勉強用】R列の日付チェック・リマインド送信・セル塗りつぶしの仕組み
-// ・getValues() と getBackgrounds() でデータと背景色を一括取得すると、処理が速く安定する。
-// ・日付は Date型 と文字列（2025/1/8 等）が混在することがあるため、formatCellDateToYmd() で
-//   すべて「yyyy/MM/dd」形式の文字列に揃えてから今日の日付と比較する。
-// ・Googleスプレッドシートの「明るい赤 3」のカラーコードは "#f4cccc"。
-// ・すでに "#f4cccc" で塗られている行をスキップすることで、同日の重複送信を防止している。
-// ・メール送信成功後に setBackground() を実行することで、失敗時に誤って塗られるのを防ぐ。
-
 // ==================== 【設定項目】 ====================
 // 1. 対象のスプレッドシートIDとシート名
 const TARGET_SS_ID = "1mtjsz6CI9TmDPDF3RbRG9cIgHgLRZbMtiYgbxiUeCmQ";
@@ -24,7 +16,7 @@ const HIGHLIGHT_COLOR = "#f4cccc";
 // =====================================================
 
 /**
- * メイン関数：R列の日付と今日の日付を比較し、一致したらリマインド送信＆セル塗りつぶし
+ * メイン関数：①日付一致セルのハイライト → ②ハイライト行へのメール送信
  * ※毎日決まった時刻に自動実行するよう「時間主導型トリガー」に設定します
  */
 function checkDueDatesAndSendReminders() {
@@ -43,58 +35,86 @@ function checkDueDatesAndSendReminders() {
 
     // 実行した今日の日付を「yyyy/MM/dd」形式で取得（日本時間）
     const todayStr = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd");
-    const numRows = lastRow - START_ROW + 1;
 
-    // A列〜R列の値と、R列の現在の背景色を一括取得（処理高速化）
-    const values = sheet.getRange(START_ROW, 1, numRows, COL_DUE).getValues();
-    const bgColors = sheet.getRange(START_ROW, COL_DUE, numRows, 1).getBackgrounds();
+    // ★修正：① R列の日付と今日の日付が一致したセルをハイライトする
+    const highlightedCount = highlightMatchingDueDates(sheet, lastRow, todayStr);
+    SpreadsheetApp.flush(); // ハイライトの色変更をシートに確実に反映させる
 
-    let sentCount = 0;
+    // ★修正：② シート内でハイライトされているR列のセルを探し、同じ行のC列宛にメール送信する
+    const sentCount = sendEmailsToHighlightedRows(sheet, lastRow);
 
-    for (let i = 0; i < values.length; i++) {
-      const rowNumber = START_ROW + i;
-      const rawDueDate = values[i][COL_DUE - 1];
-      const currentBgColor = String(bgColors[i][0]).toLowerCase();
-
-      // R列が空欄、またはすでに「明るい赤 3」で塗りつぶし済み（送信済み）ならスキップ
-      if (!rawDueDate || currentBgColor === HIGHLIGHT_COLOR) {
-        continue;
-      }
-
-      // R列の値を「yyyy/MM/dd」形式に統一して今日の日付と比較
-      const dueDateStr = formatCellDateToYmd(rawDueDate);
-      if (dueDateStr !== todayStr) {
-        continue;
-      }
-
-      // 日付が一致した場合の処理
-      const caseId = String(values[i][COL_CASE_ID - 1]).trim();
-      const email = String(values[i][COL_EMAIL - 1]).trim();
-
-      if (!email) {
-        Logger.log(`警告：${rowNumber}行目（整理番号: ${caseId}）はC列にメールアドレスが空欄のためスキップしました。`);
-        continue;
-      }
-
-      try {
-        // 1. リマインドメールを送信
-        sendReminderEmail(email, caseId, dueDateStr);
-
-        // 2. 送信成功後、一致した行のR列セルを「明るい赤 3」で塗りつぶす
-        sheet.getRange(rowNumber, COL_DUE).setBackground(HIGHLIGHT_COLOR);
-
-        sentCount++;
-        Logger.log(`リマインド送信・塗りつぶし完了：${rowNumber}行目（整理番号: ${caseId}, 宛先: ${email}）`);
-      } catch (rowError) {
-        // 1件のメール送信失敗で他の行の処理が止まらないよう個別にキャッチ
-        Logger.log(`エラー（${rowNumber}行目）: ${rowError.toString()}`);
-      }
-    }
-
-    Logger.log(`チェック完了（基準日: ${todayStr} ／ 送信件数: ${sentCount}件）`);
+    Logger.log(`処理完了（基準日: ${todayStr} ／ 新規ハイライト: ${highlightedCount}件 ／ メール送信: ${sentCount}件）`);
   } catch (error) {
     Logger.log("処理全体でエラーが発生しました: " + error.toString());
   }
+}
+
+/**
+ * ★修正：① R列の日付と今日の日付が一致したセルをハイライトする関数
+ */
+function highlightMatchingDueDates(sheet, lastRow, todayStr) {
+  const numRows = lastRow - START_ROW + 1;
+  const dueValues = sheet.getRange(START_ROW, COL_DUE, numRows, 1).getValues();
+  let highlightedCount = 0;
+
+  for (let i = 0; i < dueValues.length; i++) {
+    const rawDueDate = dueValues[i][0];
+    if (!rawDueDate) continue;
+
+    // R列の値を「yyyy/MM/dd」形式に統一して今日の日付と比較
+    const dueDateStr = formatCellDateToYmd(rawDueDate);
+    if (dueDateStr === todayStr) {
+      const rowNumber = START_ROW + i;
+      sheet.getRange(rowNumber, COL_DUE).setBackground(HIGHLIGHT_COLOR);
+      highlightedCount++;
+      Logger.log(`ハイライト設定：${rowNumber}行目（日付: ${dueDateStr}）`);
+    }
+  }
+
+  return highlightedCount;
+}
+
+/**
+ * ★修正：② シート内でハイライトされているR列のセルと同じ行のC列宛にメールを送る関数
+ */
+function sendEmailsToHighlightedRows(sheet, lastRow) {
+  const numRows = lastRow - START_ROW + 1;
+
+  // A列〜R列の値と、R列の背景色を一括取得
+  const values = sheet.getRange(START_ROW, 1, numRows, COL_DUE).getValues();
+  const bgColors = sheet.getRange(START_ROW, COL_DUE, numRows, 1).getBackgrounds();
+
+  let sentCount = 0;
+
+  for (let i = 0; i < values.length; i++) {
+    const rowNumber = START_ROW + i;
+    const currentBgColor = String(bgColors[i][0]).toLowerCase();
+
+    // R列がハイライト色（明るい赤 3）でない行はスキップ
+    if (currentBgColor !== HIGHLIGHT_COLOR) {
+      continue;
+    }
+
+    const caseId = String(values[i][COL_CASE_ID - 1]).trim();
+    const email = String(values[i][COL_EMAIL - 1]).trim();
+    const dueDateStr = formatCellDateToYmd(values[i][COL_DUE - 1]);
+
+    if (!email) {
+      Logger.log(`警告：${rowNumber}行目（整理番号: ${caseId}）はC列にメールアドレスが空欄のためスキップしました。`);
+      continue;
+    }
+
+    try {
+      sendReminderEmail(email, caseId, dueDateStr);
+      sentCount++;
+      Logger.log(`リマインド送信完了：${rowNumber}行目（整理番号: ${caseId}, 宛先: ${email}）`);
+    } catch (rowError) {
+      // 1件のメール送信失敗で他の行の処理が止まらないよう個別にキャッチ
+      Logger.log(`メール送信エラー（${rowNumber}行目）: ${rowError.toString()}`);
+    }
+  }
+
+  return sentCount;
 }
 
 /**
@@ -106,7 +126,6 @@ function formatCellDateToYmd(cellValue) {
     return Utilities.formatDate(cellValue, "Asia/Tokyo", "yyyy/MM/dd");
   }
 
-  // 文字列（例："2025/1/8" や "2025-01-08"）として入っている場合もDateに変換して揃える
   const parsed = new Date(String(cellValue).trim());
   if (!isNaN(parsed.getTime())) {
     return Utilities.formatDate(parsed, "Asia/Tokyo", "yyyy/MM/dd");
@@ -120,11 +139,12 @@ function formatCellDateToYmd(cellValue) {
  */
 function sendReminderEmail(recipientEmail, caseId, dueDateStr) {
   const caseLabel = caseId ? `（整理番号：${caseId}）` : "";
+  const dateLabel = dueDateStr ? `（${dueDateStr}）` : "";
   const subject = `【リマインド】ご確認期限のお知らせ${caseLabel}（下井特許商標事務所）`;
   const body = `お世話になっております。\n`
     + `下井特許商標事務所です。\n\n`
     + `先日ご案内いたしました商標出願${caseLabel}につきまして、\n`
-    + `本日（${dueDateStr}）がご確認期限の目安となっておりますので、リマインドのご連絡を差し上げました。\n\n`
+    + `ご確認期限の目安${dateLabel}となっておりますので、リマインドのご連絡を差し上げました。\n\n`
     + `すでにご対応いただいております場合は、行き違いとなり大変恐縮ですがご容赦ください。\n`
     + `ご不明点やご相談がございましたら、下井（shimoi-kosuke@shimoi.jp）までお気軽にお知らせください。`;
 
