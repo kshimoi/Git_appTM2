@@ -1,0 +1,132 @@
+// 【勉強用】R列の日付チェック・リマインド送信・セル塗りつぶしの仕組み
+// ・getValues() と getBackgrounds() でデータと背景色を一括取得すると、処理が速く安定する。
+// ・日付は Date型 と文字列（2025/1/8 等）が混在することがあるため、formatCellDateToYmd() で
+//   すべて「yyyy/MM/dd」形式の文字列に揃えてから今日の日付と比較する。
+// ・Googleスプレッドシートの「明るい赤 3」のカラーコードは "#f4cccc"。
+// ・すでに "#f4cccc" で塗られている行をスキップすることで、同日の重複送信を防止している。
+// ・メール送信成功後に setBackground() を実行することで、失敗時に誤って塗られるのを防ぐ。
+
+// ==================== 【設定項目】 ====================
+// 1. 対象のスプレッドシートIDとシート名
+const TARGET_SS_ID = "1mtjsz6CI9TmDPDF3RbRG9cIgHgLRZbMtiYgbxiUeCmQ";
+const TARGET_SHEET_NAME = "まとめ";
+
+// 2. データが始まる行番号（1行目が見出しの場合は 2）
+const START_ROW = 2;
+
+// 3. 列番号の設定（A=1, B=2, C=3, ..., R=18）
+const COL_CASE_ID = 1;  // A列：整理番号（メール件名・本文用）
+const COL_EMAIL   = 3;  // C列：メールアドレス
+const COL_DUE     = 18; // R列：確認期限の日付
+
+// 4. 塗りつぶし色（Googleスプレッドシート標準パレット「明るい赤 3」）
+const HIGHLIGHT_COLOR = "#f4cccc";
+// =====================================================
+
+/**
+ * メイン関数：R列の日付と今日の日付を比較し、一致したらリマインド送信＆セル塗りつぶし
+ * ※毎日決まった時刻に自動実行するよう「時間主導型トリガー」に設定します
+ */
+function checkDueDatesAndSendReminders() {
+  try {
+    const ss = SpreadsheetApp.openById(TARGET_SS_ID);
+    const sheet = ss.getSheetByName(TARGET_SHEET_NAME);
+    if (!sheet) {
+      throw new Error(`シート「${TARGET_SHEET_NAME}」が見つかりません。`);
+    }
+
+    const lastRow = sheet.getLastRow();
+    if (lastRow < START_ROW) {
+      Logger.log("対象データがありませんでした。");
+      return;
+    }
+
+    // 実行した今日の日付を「yyyy/MM/dd」形式で取得（日本時間）
+    const todayStr = Utilities.formatDate(new Date(), "Asia/Tokyo", "yyyy/MM/dd");
+    const numRows = lastRow - START_ROW + 1;
+
+    // A列〜R列の値と、R列の現在の背景色を一括取得（処理高速化）
+    const values = sheet.getRange(START_ROW, 1, numRows, COL_DUE).getValues();
+    const bgColors = sheet.getRange(START_ROW, COL_DUE, numRows, 1).getBackgrounds();
+
+    let sentCount = 0;
+
+    for (let i = 0; i < values.length; i++) {
+      const rowNumber = START_ROW + i;
+      const rawDueDate = values[i][COL_DUE - 1];
+      const currentBgColor = String(bgColors[i][0]).toLowerCase();
+
+      // R列が空欄、またはすでに「明るい赤 3」で塗りつぶし済み（送信済み）ならスキップ
+      if (!rawDueDate || currentBgColor === HIGHLIGHT_COLOR) {
+        continue;
+      }
+
+      // R列の値を「yyyy/MM/dd」形式に統一して今日の日付と比較
+      const dueDateStr = formatCellDateToYmd(rawDueDate);
+      if (dueDateStr !== todayStr) {
+        continue;
+      }
+
+      // 日付が一致した場合の処理
+      const caseId = String(values[i][COL_CASE_ID - 1]).trim();
+      const email = String(values[i][COL_EMAIL - 1]).trim();
+
+      if (!email) {
+        Logger.log(`警告：${rowNumber}行目（整理番号: ${caseId}）はC列にメールアドレスが空欄のためスキップしました。`);
+        continue;
+      }
+
+      try {
+        // 1. リマインドメールを送信
+        sendReminderEmail(email, caseId, dueDateStr);
+
+        // 2. 送信成功後、一致した行のR列セルを「明るい赤 3」で塗りつぶす
+        sheet.getRange(rowNumber, COL_DUE).setBackground(HIGHLIGHT_COLOR);
+
+        sentCount++;
+        Logger.log(`リマインド送信・塗りつぶし完了：${rowNumber}行目（整理番号: ${caseId}, 宛先: ${email}）`);
+      } catch (rowError) {
+        // 1件のメール送信失敗で他の行の処理が止まらないよう個別にキャッチ
+        Logger.log(`エラー（${rowNumber}行目）: ${rowError.toString()}`);
+      }
+    }
+
+    Logger.log(`チェック完了（基準日: ${todayStr} ／ 送信件数: ${sentCount}件）`);
+  } catch (error) {
+    Logger.log("処理全体でエラーが発生しました: " + error.toString());
+  }
+}
+
+/**
+ * セルから取得した日付（Date型・文字列どちらでも可）を「yyyy/MM/dd」に統一する関数
+ * 日付として解釈できない場合は空文字 "" を返す
+ */
+function formatCellDateToYmd(cellValue) {
+  if (cellValue instanceof Date && !isNaN(cellValue.getTime())) {
+    return Utilities.formatDate(cellValue, "Asia/Tokyo", "yyyy/MM/dd");
+  }
+
+  // 文字列（例："2025/1/8" や "2025-01-08"）として入っている場合もDateに変換して揃える
+  const parsed = new Date(String(cellValue).trim());
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, "Asia/Tokyo", "yyyy/MM/dd");
+  }
+
+  return "";
+}
+
+/**
+ * リマインドメールを送信する関数
+ */
+function sendReminderEmail(recipientEmail, caseId, dueDateStr) {
+  const caseLabel = caseId ? `（整理番号：${caseId}）` : "";
+  const subject = `【リマインド】ご確認期限のお知らせ${caseLabel}（下井特許商標事務所）`;
+  const body = `お世話になっております。\n`
+    + `下井特許商標事務所です。\n\n`
+    + `先日ご案内いたしました商標出願${caseLabel}につきまして、\n`
+    + `本日（${dueDateStr}）がご確認期限の目安となっておりますので、リマインドのご連絡を差し上げました。\n\n`
+    + `すでにご対応いただいております場合は、行き違いとなり大変恐縮ですがご容赦ください。\n`
+    + `ご不明点やご相談がございましたら、下井（shimoi-kosuke@shimoi.jp）までお気軽にお知らせください。`;
+
+  GmailApp.sendEmail(recipientEmail, subject, body);
+}
